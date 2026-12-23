@@ -2,7 +2,13 @@
 from base import SourceBase
 
 import re
+from datetime import datetime
 from guessit import guessit
+
+try:
+    string_types = (basestring,)
+except NameError:
+    string_types = (str,)
 
 KP_REGEXP = re.compile(r'(kinopoisk|kp)-(\d+)')
 
@@ -195,7 +201,7 @@ class KinopoiskSource(SourceBase):
                         media.name = guessit_results['title']
                 if 'year' in guessit_results:
                     media.year = guessit_results['year']
-            except Exception, e:
+            except Exception as e:
                 self.l.Error(e, exc_info=True)
 
         for s in search_sources:
@@ -235,14 +241,25 @@ class KinopoiskSource(SourceBase):
     def make_request(self, link, *args):
         data = {}
         try:
-            data = self.api.JSON.ObjectFromURL(
-                link % args, headers=self.conf.api.headers)            
+            url = link % args
+            headers = self.conf.api.headers
+            options = {}
+            if link == self.conf.api.series and re.match(
+                    r'^https://kinopoiskapiunofficial\.tech/api/v2\.2/films/[0-9]+/seasons\Z', url):
+                options['follow_redirects'] = False
+                try:
+                    api_key = self.api.Prefs['api_key']
+                except (AttributeError, KeyError):
+                    api_key = None
+                if isinstance(api_key, string_types) and api_key.strip():
+                    headers = dict(headers)
+                    headers['X-API-KEY'] = api_key.strip()
+            data = self.api.JSON.ObjectFromURL(url, headers=headers, **options)
         except:
             self.l.Error('Something goes wrong with request', exc_info=True)
         finally:
-            if not (isinstance(data, list)):        
-                if data.get('data'):
-                    data = data.get('data', {})
+            if isinstance(data, dict) and data.get('data'):
+                data = data['data']
         return data
 
     def update(self, metadata, media, lang, force=False, periodic=False):
@@ -339,7 +356,6 @@ class KinopoiskSource(SourceBase):
 
         metadata['has_pre_sequel'] = movie_data.get('hasSequelsAndPrequelsFilms', 0)
         metadata['has_similar'] = movie_data.get('hasSimilarFilms', 0)
-        metadata['seriesInfo'] = movie_data.get('seriesInfo', {})
 
     def load_distribution(self, metadata):
         self.l('load distribution from kinopoisk')
@@ -449,29 +465,59 @@ class KinopoiskSource(SourceBase):
         del backdrops
 
     def load_series(self, metadata, media):
+        if self.app.agent_type != 'tv':
+            return
         self.l('load series from kinopoisk')
-        if not metadata['seriesInfo']:
+        series_data = self.make_request(self.conf.api.series, metadata['id'])
+        if not isinstance(series_data, dict):
+            return
+        seasons = series_data.get('items')
+        if not isinstance(seasons, list):
             return
 
-        episodes_list = []
-        for i in range(1, int(metadata['seriesInfo'].get('totalSeasons', 1))):
-            if i not in media.seasons:
-                continue
-            season_data = self.make_request(self.conf.api.series, metadata['id'], i, 1)
-            episodes_list.extend(season_data.get('items', []))
-            last_id = (episodes_list or [{}])[-1].get('positionInSeason', 0)
-            series_count = int(season_data.get('seasonSeriesCount', 0))
+        def library_key(number, collection):
+            if not isinstance(number, (int,) + string_types) or isinstance(number, bool):
+                return None
+            if isinstance(number, string_types) and not re.match(r'^[0-9]{1,9}\Z', number):
+                return None
+            number = int(number)
+            if number in collection:
+                return number
+            if str(number) in collection:
+                return str(number)
+            return None
 
-            if season_data.get('pagesCount', 1) > 1 \
-                    and [x for x in range(int(last_id)+1, series_count+1) if x in media.seasons[i].episodes]:
-                for j in range(2, int(season_data.get('pagesCount', 1))+1):
-                    season_data = self.make_request(self.conf.api.series, metadata['id'], i, j)
-                    episodes_list.extend(season_data.get('items', []))
-
-        for serie in episodes_list:
-            if serie['positionInSeason'] not in media.seasons[serie['seasonNumber']].episodes:
+        for season_data in seasons:
+            if not isinstance(season_data, dict):
                 continue
-            episode = metadata['seasons'][serie['seasonNumber']].episodes[serie['positionInSeason']]
-            episode.title = serie['nameRU'] or serie['nameEN']
-            episode.originally_available_at = self.api.Datetime.ParseDate(serie['premiereDate'], '%d.%m.%Y') if serie['premiereDate'] else None
-            episode.absolute_index = int(serie['globalPosition'])
+            season_num = library_key(season_data.get('number'), media.seasons)
+            episodes = season_data.get('episodes')
+            if season_num is None or not isinstance(episodes, list):
+                continue
+            library_episodes = media.seasons[season_num].episodes
+            for episode_data in episodes:
+                if not isinstance(episode_data, dict):
+                    continue
+                if library_key(episode_data.get('seasonNumber'), media.seasons) != season_num:
+                    continue
+                episode_num = library_key(episode_data.get('episodeNumber'), library_episodes)
+                if episode_num is None:
+                    continue
+                fields = {}
+                for title in (episode_data.get('nameRu'), episode_data.get('nameEn')):
+                    if isinstance(title, string_types) and title.strip():
+                        fields['title'] = title.strip()
+                        break
+                summary = episode_data.get('synopsis')
+                if isinstance(summary, string_types) and summary.strip():
+                    fields['summary'] = summary.strip()
+                release_date = episode_data.get('releaseDate')
+                if isinstance(release_date, string_types) and re.match(r'^\d{4}-\d{2}-\d{2}$', release_date):
+                    try:
+                        fields['originally_available_at'] = datetime.strptime(release_date, '%Y-%m-%d').date()
+                    except ValueError:
+                        pass
+                if fields:
+                    episode = metadata.setdefault('seasons', {}).setdefault(season_num, {}).setdefault(
+                        'episodes', {}).setdefault(episode_num, {})
+                    episode.update(fields)
