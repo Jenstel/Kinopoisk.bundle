@@ -253,7 +253,9 @@ def parse_meta(metadata_dict, metadata, api):
         api.Log('WARNING: Framework not new enough to use One True Agent')
         return
 
-    for attr_name, attr_obj in metadata.attrs.iteritems():
+    for attr_name, attr_obj in metadata.attrs.items():
+        if attr_name == 'seasons':
+            continue
         if type(attr_obj) == api.Framework.modelling.attributes.SetObject:
             attr_obj.clear()
 
@@ -273,7 +275,7 @@ def parse_meta(metadata_dict, metadata, api):
             elif isinstance(dict_value, dict):
                 if attr_name in ['posters', 'art', 'themes']:  # Can't access MapObject, so have to write these out
 
-                    for k, v in dict_value.iteritems():
+                    for k, v in dict_value.items():
                         if isinstance(v, tuple):
                             try: attr_obj[k] = api.Proxy.Preview(api.HTTP.Request(v[0]).content, sort_order=v[1])
                             except: pass
@@ -284,7 +286,7 @@ def parse_meta(metadata_dict, metadata, api):
                     attr_obj.validate_keys(dict_value.keys())
 
                 else:
-                    for k, v in dict_value.iteritems():
+                    for k, v in dict_value.items():
                         attr_obj[k] = v
             else:
                 attr_obj.setcontent(dict_value)
@@ -309,13 +311,13 @@ def prepare_meta(metadata_dict, metadata, app):
     for extra in metadata_dict.get('clips', []):
         metadata.extras.add(extra['extra'])
 
-    # tv series
-    for season_num, season_data in metadata_dict.get('seasons', {}).iteritems():
-        for episode_num, episode_data in season_data['episodes'].iteritems():
+    # Preserve existing episode fields when the source has no replacement.
+    for season_num, season_data in metadata_dict.get('seasons', {}).items():
+        for episode_num, episode_data in season_data.get('episodes', {}).items():
             episode = metadata.seasons[season_num].episodes[episode_num]
-            episode.title = episode_data['title']
-            episode.originally_available_at = episode_data['originally_available_at']
-            episode.absolute_index = episode_data['absolute_index']
+            for field in ('title', 'summary', 'originally_available_at', 'absolute_index'):
+                if episode_data.get(field) is not None:
+                    setattr(episode, field, episode_data[field])
 
     # staff
     if app.agent_type == 'movie':

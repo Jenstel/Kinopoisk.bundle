@@ -30,7 +30,7 @@ config['kinopoisk']['api']['staff'] = 'https://kinopoiskapiunofficial.tech/api/v
 config['kinopoisk']['api']['similars'] = 'https://kinopoiskapiunofficial.tech/api/v2.2/films/%s/similars'
 config['kinopoisk']['api']['film_reviews'] = 'https://kinopoiskapiunofficial.tech/api/v1/reviews?filmId=%s&page=1'
 config['kinopoisk']['api']['gallery'] = 'https://kinopoiskapiunofficial.tech/api/v2.1/films/%s/frames'
-config['kinopoisk']['api']['series'] = config.kinopoisk.api.base % 'getKPSeriesList?serialID=%s&season=%s&page=%s'
+config['kinopoisk']['api']['series'] = 'https://kinopoiskapiunofficial.tech/api/v2.2/films/%s/seasons'
 config['kinopoisk']['api']['hash'] = 'IDATevHDS7'
 config['kinopoisk']['api']['hash_headers'] = ['x-signature', 'x-timestamp']
 config['kinopoisk']['api']['headers'] = {
